@@ -94,7 +94,7 @@ npm run test:browser     # quiet → WAV → quiet → replay on one stream
 npm run test:consumer    # install and use the packed package
 ```
 
-Use `npm run test:browser:regression` to check that a short, loud burst fails the mean RMS gate and that stopping tracks releases their audio contexts.
+Run `npm run test:browser:regression` to see the check reject a short burst, a looping clip and a microphone that only plays once. The suite also verifies that stopping tracks releases their audio contexts.
 
 GitHub Actions runs these checks on pull requests, pushes to `main`, and all
 tags. Feature-branch pushes use the pull request run instead of starting a

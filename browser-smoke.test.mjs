@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, cp, mkdir, symlink, rm } from "node:fs/promises";
+import { mkdtemp, cp, mkdir, symlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,18 +18,27 @@ import {
 const run = promisify(execFile);
 const root = fileURLToPath(new URL(".", import.meta.url));
 
-test("a short loud burst does not pass the mean-RMS browser check", async () => {
+async function failedSmoke(t, setup) {
   const sandbox = await mkdtemp(path.join(tmpdir(), "voice-energy-"));
-  try {
-    for (const name of ["browser-smoke.mjs", "index.mjs", "lib", "README.md"]) {
-      await cp(path.join(root, name), path.join(sandbox, name), {
-        recursive: true,
-      });
-    }
-    await symlink(
-      path.join(root, "node_modules"),
-      path.join(sandbox, "node_modules"),
-    );
+  t.after(() => rm(sandbox, { recursive: true, force: true }));
+  for (const name of ["browser-smoke.mjs", "README.md", "index.mjs"]) {
+    await cp(path.join(root, name), path.join(sandbox, name));
+  }
+  for (const name of ["lib", "node_modules"]) {
+    await symlink(path.join(root, name), path.join(sandbox, name), "dir");
+  }
+  await setup(sandbox);
+  const result = await run(process.execPath, [path.join(sandbox, "browser-smoke.mjs")], {
+    timeout: 65000,
+  }).catch((error) => error);
+  assert.equal(result.code, 1, result.stderr || result.stdout);
+  const receipt = JSON.parse(result.stdout.trim());
+  assert.equal(receipt.ok, false);
+  return receipt;
+}
+
+test("a short loud burst does not pass the mean-RMS browser check", async (t) => {
+  const receipt = await failedSmoke(t, async (sandbox) => {
     const corpus = path.join(sandbox, "fixtures/voice-corpus");
     await mkdir(corpus, { recursive: true });
     // This loud 120 ms clip clears the file-energy threshold but should not
@@ -39,30 +48,55 @@ test("a short loud burst does not pass the mean-RMS browser check", async () => 
       (_, i) => 0.2 * Math.sin((2 * Math.PI * 440 * i) / 24000),
     );
     writeWavFile(path.join(corpus, "coach-hashmap-explain.wav"), samples);
-    let result;
-    try {
-      result = await run(
-        process.execPath,
-        [path.join(sandbox, "browser-smoke.mjs")],
-        { timeout: 60000 },
-      );
-    } catch (error) {
-      result = error;
-    }
-    const receipt = JSON.parse(result.stdout.trim());
-    assert.match(receipt.error, /below threshold after fixture feed/);
-    assert.ok(receipt.nodeEnergy.rms > receipt.threshold);
-    assert.ok(receipt.browserEnergy.peakAbs > receipt.threshold);
-    assert.ok(receipt.browserEnergy.rms < receipt.threshold);
-    assert.equal(
-      receipt.ok,
-      false,
-      "a peak alone must not pass the mean-RMS check",
-    );
-    assert.equal(result.code, 1);
-  } finally {
-    await rm(sandbox, { recursive: true, force: true });
-  }
+  });
+  assert.match(receipt.error, /below threshold after fixture feed/);
+  assert.ok(receipt.nodeEnergy.rms > receipt.threshold);
+  assert.ok(receipt.browserEnergy.peakAbs > receipt.threshold);
+  assert.ok(receipt.browserEnergy.rms < receipt.threshold);
+});
+
+// Only the disposable browser gets the broken Web Audio behavior. Keep the
+// smoke command, WAV, package helpers and measurement code under test intact.
+function brokenPlayback(t, init) {
+  return failedSmoke(t, async (sandbox) => {
+    await symlink(path.join(root, "fixtures"), path.join(sandbox, "fixtures"), "dir");
+    const entry = JSON.stringify(new URL("./index.mjs", import.meta.url).href);
+    await writeFile(path.join(sandbox, "index.mjs"), `
+      export * from ${entry};
+      import { installMicFeed as install } from ${entry};
+      export async function installMicFeed(page) {
+        await install(page);
+        await page.addInitScript(${init});
+      }
+    `);
+  });
+}
+
+test("a looping first turn fails the silence check", async (t) => {
+  const receipt = await brokenPlayback(t, () => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      this.loop = true;
+      return start.apply(this, args);
+    };
+  });
+  assert.match(receipt.error, /did not return to silence/);
+  assert.ok(receipt.browserEnergy.rms > receipt.threshold);
+  assert.ok(receipt.betweenFeeds.rms > receipt.threshold);
+});
+
+test("a microphone that only plays once fails the replay check", async (t) => {
+  const receipt = await brokenPlayback(t, () => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      AudioBufferSourceNode.prototype.start = () => {};
+      return start.apply(this, args);
+    };
+  });
+  assert.match(receipt.error, /replay did not reach/);
+  assert.ok(receipt.browserEnergy.rms > receipt.threshold);
+  assert.ok(receipt.betweenFeeds.peakAbs < receipt.threshold);
+  assert.ok(receipt.replayEnergy.rms < receipt.threshold);
 });
 
 test("mic-feed closes each owner after all of its tracks stop without breaking a newer stream", async () => {
