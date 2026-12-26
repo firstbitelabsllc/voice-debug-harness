@@ -15,7 +15,7 @@ cover image. The recording shows Claude Code's reported quiet baseline and
 post-feed threshold result. It does not show or prove physical audio or
 transcription.
 
-`npm run demo:record` remains the separate browser-waveform capture helper.
+`npm run demo:record` captures the browser waveform separately. It prints the temporary output directory and leaves `docs/assets` untouched.
 
 ## Capture tools considered
 

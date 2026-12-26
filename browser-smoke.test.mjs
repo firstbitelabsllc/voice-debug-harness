@@ -49,7 +49,8 @@ test("a short loud burst does not pass the mean-RMS browser check", async () => 
     } catch (error) {
       result = error;
     }
-    const receipt = JSON.parse(result.stdout.trim().split("\n")[0]);
+    const receipt = JSON.parse(result.stdout.trim());
+    assert.match(receipt.error, /below threshold after fixture feed/);
     assert.ok(receipt.nodeEnergy.rms > receipt.threshold);
     assert.ok(receipt.browserEnergy.peakAbs > receipt.threshold);
     assert.ok(receipt.browserEnergy.rms < receipt.threshold);

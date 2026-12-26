@@ -1,7 +1,8 @@
 import { chromium } from "playwright";
-import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { readFile, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { installMicFeed, feedAudio, fakeDeviceArgs } from "../index.mjs";
 
@@ -16,11 +17,10 @@ if (record) {
     );
   }
 }
-const output = path.join(root, "docs/assets");
+const output = record ? await mkdtemp(path.join(tmpdir(), "voice-demo-")) : null;
 const wav = await readFile(
   path.join(root, "fixtures/voice-corpus/coach-hashmap-explain.wav"),
 );
-await mkdir(output, { recursive: true });
 const browser = await chromium.launch({
   headless: record,
   args: fakeDeviceArgs(),
@@ -73,8 +73,7 @@ try {
     );
     const video = page.video();
     await context.close();
-    await video.saveAs(path.join(output, "microphone-demo.webm"));
-    await video.delete();
+    await rename(await video.path(), path.join(output, "microphone-demo.webm"));
     const even = (value) => Math.floor(value / 2) * 2;
     execFileSync(
       "ffmpeg",
@@ -102,12 +101,14 @@ try {
     await cover.evaluate(() => document.fonts.ready);
     await cover.screenshot({ path: path.join(output, "cover.png") });
     await cover.close();
-    console.log(JSON.stringify({ baseline, ...result }));
+    console.log(JSON.stringify({ output, baseline, ...result }));
   } else {
     console.log(
-      "Example open. Feed the WAV, then close the browser to finish.",
+      "Example open. Feed the WAV, then close the window to finish.",
     );
-    await new Promise((resolve) => browser.once("disconnected", resolve));
+    if (!page.isClosed()) {
+      await new Promise((resolve) => page.once("close", resolve));
+    }
   }
 } finally {
   await browser.close();
