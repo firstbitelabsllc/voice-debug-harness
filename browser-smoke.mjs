@@ -3,7 +3,7 @@
  * Bounded Chromium browser smoke — real Playwright + package mic-feed.
  *
  * Proves: launch with fake-device args → installMicFeed → getUserMedia →
- * feed bundled non-silent WAV → Web Audio analyser energy above threshold.
+ * feed WAV → measure audio → wait for silence → replay on the same stream.
  *
  * No network, no live model, no external app. Closes the browser in finally.
  *
@@ -38,7 +38,7 @@ const OVERALL_TIMEOUT_MS = 60_000;
 
 function fail(message, extra = {}) {
   const error = new Error(message);
-  error.receipt = { ok: false, error: message, ...extra };
+  error.receipt = { ...extra, ok: false, error: message };
   throw error;
 }
 
@@ -160,9 +160,8 @@ async function run() {
 
   const threshold = DEFAULT_RMS_THRESHOLD;
   const baselineEnergy = await measureStreamEnergy(page, BASELINE_MEASURE_MS);
-  const baselineQuiet =
-    baselineEnergy.peakAbs < threshold && baselineEnergy.rms < threshold;
-  if (!baselineQuiet) {
+  const quiet = (energy) => energy.peakAbs < threshold && energy.rms < threshold;
+  if (!quiet(baselineEnergy)) {
     fail("browser mic stream was not quiet before fixture feed", {
       baselineEnergy,
       threshold,
@@ -174,10 +173,13 @@ async function run() {
     fail("feedAudio returned non-positive duration", { durationSec });
   }
 
+  // Use the audio clock, which can advance more slowly than wall time under load.
+  const endTime = await page.evaluate(
+    (duration) => window.__micCtx.currentTime + duration + 0.15,
+    durationSec,
+  );
   const browserEnergy = await measureStreamEnergy(page, MEASURE_MS);
-  const energyOk = browserEnergy.rms > threshold;
   const receipt = {
-    ok: baselineQuiet && energyOk,
     threshold,
     durationSec,
     nodeEnergy,
@@ -185,13 +187,26 @@ async function run() {
     browserEnergy,
     fixture: path.relative(ROOT, FIXTURE_WAV),
   };
-  console.log(JSON.stringify(receipt));
-  if (!energyOk) {
-    fail(
-      "browser mic stream stayed below threshold after fixture feed",
-      receipt,
-    );
+  if (!(browserEnergy.rms > threshold)) {
+    fail("browser mic stream stayed below threshold after fixture feed", receipt);
   }
+
+  await page.waitForFunction(
+    (end) => window.__micCtx.currentTime >= end,
+    endTime,
+    { timeout: 10_000 },
+  );
+  receipt.betweenFeeds = await measureStreamEnergy(page, BASELINE_MEASURE_MS);
+  if (!quiet(receipt.betweenFeeds)) {
+    fail("browser mic did not return to silence before replay", receipt);
+  }
+
+  await feedAudio(page, b64);
+  receipt.replayEnergy = await measureStreamEnergy(page, MEASURE_MS);
+  if (!(receipt.replayEnergy.rms > threshold)) {
+    fail("replay did not reach the original mic stream", receipt);
+  }
+  console.log(JSON.stringify({ ok: true, ...receipt }));
 }
 
 async function main() {

@@ -15,30 +15,40 @@ your laptop.
 
 [Watch the recording](docs/assets/microphone-demo.webm) · [API & CLI reference](docs/reference.md) · [MIT license](LICENSE)
 
-## Give it to your coding agent
+## Check two turns on the same microphone
 
-Open this repository in Claude Code or Codex and paste:
-
-> Prove this browser microphone starts silent and receives the fixture. Report
-> the measured audio level from the actual Chromium check.
-
-Your agent can run the real isolated Chromium check and return its JSON receipt:
-the baseline must be quiet, and the fixture must raise the mean RMS above 0.02.
-That proves this harness delivered audio through the overridden browser
-microphone. It does not prove a voice app transcribed or understood the clip.
-
-The bundled fixture is synthetic audio for checking the microphone path, not
-speech. Bring an owned mono PCM16 speech recording when your app test needs
-words, then assert your app's own transcript or action.
-
-## Try the visual demo
-
-You need Node.js 20 or later.
+With Node.js 20+ and Git, try the bundled synthetic WAV. The first command after cloning measures the file with no dependencies.
 
 ```sh
 git clone https://github.com/firstbitelabsllc/voice-debug-harness.git
 cd voice-debug-harness
-npm ci
+node cli.mjs energy
+```
+
+Expect `samples=57600` and `rms=0.1739`. To prove the sound actually reaches a browser, run:
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium --only-shell
+node browser-smoke.mjs
+```
+
+The check opens one fake Chromium microphone and prints a single JSON result. Look for `ok: true` and four measurements:
+
+| Measurement | Expected RMS |
+| --- | --- |
+| `baselineEnergy` before playback | below 0.02 |
+| `browserEnergy` during the first feed | above 0.02 |
+| `betweenFeeds` after the WAV ends | below 0.02 |
+| `replayEnergy` on the same stream | above 0.02 |
+
+Unexpected audio in either quiet window, even a peak, fails the check. The fixture tests audio delivery. To test recognition, supply a recording you own and assert your app's transcript or action.
+
+## Try the visual demo
+
+For a visible window, install the full browser after `npm ci`:
+
+```sh
 npx playwright install chromium
 npm run demo
 ```
@@ -49,7 +59,13 @@ from a Web Audio analyser connected to that stream. Close the window to exit.
 
 ## Use the API in a test
 
-Install the cloned package in your project with `npm install /path/to/voice-debug-harness`.
+In a Playwright project, install from GitHub or use `npm install /path/to/voice-debug-harness` with a local clone:
+
+```sh
+npm install --ignore-scripts git+https://github.com/firstbitelabsllc/voice-debug-harness.git
+```
+
+The example assumes an existing Playwright `page` with microphone permission. If needed, run `npm install -D playwright` and `npx playwright install chromium` first.
 
 ```js
 import { readFile } from "node:fs/promises";
@@ -68,19 +84,17 @@ Install the override before navigation; feed audio after your app opens its
 microphone. Use a disposable Chromium context. The package makes no network
 calls and needs no model account.
 
-Bring a mono PCM16 speech recording to test words.
+The override supplies audio only, even for a combined camera and microphone request. Use mono PCM16 WAV input.
 
 ## Run the checks
 
 ```sh
 npm test                 # WAV handling, energy measurement, input validation
-npm run test:browser     # quiet microphone → WAV feed → measured audio
+npm run test:browser     # quiet → WAV → quiet → replay on one stream
 npm run test:consumer    # install and use the packed package
 ```
 
-The browser check fails if the microphone is noisy before the feed or its
-mean RMS stays at or below 0.02 afterward. Speech recognition and your app's
-response need their own assertions.
+Run `npm run test:browser:regression` to see the check reject a short burst, a looping clip and a microphone that only plays once. The suite also verifies that stopping tracks releases their audio contexts.
 
 GitHub Actions runs these checks on pull requests, pushes to `main`, and all
 tags. Feature-branch pushes use the pull request run instead of starting a
@@ -98,7 +112,7 @@ checks above; a clean AI review does not prove microphone behavior.
 
 Knowledge-base learnings, issues, and prior PR context stay local to this
 repository. Automatic cross-repository linking is disabled; review guidelines
-come from its README, SECURITY, AGENTS, and REVIEW files.
+come from its README, SECURITY, and AGENTS files.
 
 CodeRabbit approval may be issued through a manual override. Require an
 independently completed review of the exact PR head, passing required checks,
@@ -110,7 +124,7 @@ loops. Batch related fixes and resume review deliberately. This configuration
 does not install the app, grant trial features, enable automatic merging, or
 replace existing test and release gates.
 
-To reproduce the screenshot and recording, run `npm run demo:record`. See
+To record the waveform demo with FFmpeg, run `npm run demo:record`. The command prints a fresh output directory and leaves the README assets intact. See
 [the example source](examples/demo.mjs) and [capture notes](docs/capture.md).
 
 If something fails, open an [issue](https://github.com/firstbitelabsllc/voice-debug-harness/issues)

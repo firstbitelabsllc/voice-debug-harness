@@ -54,7 +54,7 @@ npx playwright install chromium   # once per machine
 npm run test:browser
 ```
 
-Prints one JSON receipt with Node-side and browser analyser energy. Fails if energy stays below `DEFAULT_RMS_THRESHOLD` (0.02). Requires Playwright + Chromium; offline `npm test` does **not** depend on Playwright.
+Prints one JSON receipt with file energy and four browser measurements. Both the initial baseline and the gap between feeds must stay below 0.02 RMS and peak. Both feeds must exceed 0.02 mean RMS on the same stream. Requires Playwright and Chromium. Offline `npm test` runs without Playwright.
 
 ## Library imports
 
